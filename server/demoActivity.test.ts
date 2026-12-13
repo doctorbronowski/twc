@@ -147,6 +147,59 @@ describe('demo activity writes with MySQL', {
     assert.equal(await repository.deleteActivity(account.id, id), true)
   })
 
+  it('preserves rejection status and legacy start dates across edits', async () => {
+    const account = await seed()
+    const id = await repository.createActivity(
+      account.id,
+      activity,
+      account.demo,
+    )
+    const [initial] = await repository.getActivitiesByIds(account.id, [id])
+    assert.equal(initial.hiring_result, false)
+    await pool.execute(
+      'UPDATE work_search_activities SET start_date = ? WHERE id = ?',
+      ['2026-02-03', id],
+    )
+    assert.equal(
+      await repository.updateRejectionStatus(
+        account.id,
+        id,
+        true,
+        account.demo,
+      ),
+      true,
+    )
+    assert.equal(
+      await repository.updateActivity(account.id, id, activity, account.demo),
+      true,
+    )
+    const [updated] = await repository.getActivitiesByIds(account.id, [id])
+    assert.equal(updated.hiring_result, true)
+    const [rows] = await pool.execute<
+      (RowDataPacket & { preserved: number })[]
+    >(
+      "SELECT start_date = '2026-02-03' AS preserved FROM work_search_activities WHERE id = ?",
+      [id],
+    )
+    assert.equal(rows[0].preserved, 1)
+    assert.equal(
+      await repository.updateRejectionStatus(
+        account.id,
+        id,
+        false,
+        account.demo,
+      ),
+      true,
+    )
+    const [cleared] = await repository.getActivitiesByIds(account.id, [id])
+    assert.equal(cleared.hiring_result, false)
+    const other = await seed('regular')
+    assert.equal(
+      await repository.updateRejectionStatus(other.id, id, true),
+      false,
+    )
+  })
+
   it('fails closed without a configured limit', async () => {
     const account = await seed()
     const unconfigured = new MySqlActivityRepository(pool)
@@ -209,6 +262,13 @@ describe('demo activity writes with MySQL', {
             account.id,
             row.insertId,
             activity,
+            account.demo,
+          ),
+        () =>
+          repository.updateRejectionStatus(
+            account.id,
+            row.insertId,
+            true,
             account.demo,
           ),
         () => repository.deleteActivity(account.id, row.insertId, account.demo),

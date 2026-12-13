@@ -110,7 +110,7 @@ describe('demo creation with MySQL', {
          result_other, notes)
         VALUES (?, '2026-01-02', 'Other', 'https://example.invalid/job', ?,
           'Example', 'First', 'Second', 'Austin', 'TX', '12345',
-          '5551112222', 'Contact', 'contact@example.invalid', 'hired',
+          '5551112222', 'Contact', 'contact@example.invalid', 1,
           '2026-02-03', 1, 'Result', 'Sample notes')`,
       [templateId, title],
     )

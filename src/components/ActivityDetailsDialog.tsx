@@ -15,7 +15,7 @@ export interface SearchActivity {
   employer_phone: string | null
   employer_contact: string | null
   employer_email: string | null
-  hiring_result: 'hired' | 'not_hired' | null
+  hiring_result: boolean
   start_date: string | null
   application_filed: boolean
   result_other: string | null
@@ -91,17 +91,9 @@ export function getActivityDetails(
       value: displayValue(activity.employer_email),
     },
     {
-      label: 'Hired/Not Hired',
-      value:
-        activity.hiring_result === 'hired'
-          ? 'Hired'
-          : activity.hiring_result === 'not_hired'
-            ? 'Not Hired'
-            : '—',
+      label: 'Rejection received',
+      value: activity.hiring_result ? 'Yes' : 'No',
     },
-    ...(activity.hiring_result === 'hired'
-      ? [{ label: 'Start Date', value: displayValue(activity.start_date) }]
-      : []),
     {
       label: 'Application Filed',
       value: activity.application_filed ? 'Yes' : 'No',

@@ -53,7 +53,7 @@ function createActivityRecord(id: number): ActivityRecord {
     employer_phone: null,
     employer_contact: null,
     employer_email: null,
-    hiring_result: null,
+    hiring_result: false,
     start_date: null,
     application_filed: false,
     result_other: null,
@@ -173,6 +173,28 @@ describe('Activity API', () => {
         return false
       }
       savedActivity = activity
+      return true
+    },
+    async updateRejectionStatus(accountId, id, rejected, demo) {
+      lastDemoContext = demo
+      if (demoWriteFailure) {
+        throw new DemoActivityError(demoWriteFailure)
+      }
+      if (updateFailure) {
+        throw new Error(
+          'Database connection details must not reach the response.',
+        )
+      }
+      lastAccountId = accountId
+      const activity = activities.find(
+        (item) =>
+          item.id === id &&
+          (activityOwners.get(id) ?? authenticatedAccount.id) === accountId,
+      )
+      if (!activity) {
+        return false
+      }
+      activity.hiring_result = rejected
       return true
     },
     async deleteActivity(accountId, id, demo) {
@@ -352,12 +374,16 @@ describe('Activity API', () => {
       for (const [method, suffix] of [
         ['POST', ''],
         ['PUT', '/42'],
+        ['PATCH', '/42/rejection'],
         ['DELETE', '/42'],
       ]) {
         const response = await fetch(`${baseUrl}/api/activities${suffix}`, {
           method,
           headers: { 'Content-Type': 'application/json' },
-          body: method === 'DELETE' ? undefined : JSON.stringify({}),
+          body:
+            method === 'DELETE'
+              ? undefined
+              : JSON.stringify(method === 'PATCH' ? { rejected: true } : {}),
         })
         assert.equal(response.status, 401, method)
         assert.match(response.headers.get('set-cookie') ?? '', /Max-Age=0/)
@@ -379,6 +405,7 @@ describe('Activity API', () => {
       ['/api/activities/export', 'POST'],
       ['/api/activities', 'POST'],
       ['/api/activities/42', 'PUT'],
+      ['/api/activities/42/rejection', 'PATCH'],
       ['/api/activities/42', 'DELETE'],
     ]) {
       const protectedResponse = await globalThis.fetch(`${baseUrl}${url}`, {
@@ -446,7 +473,7 @@ describe('Activity API', () => {
         employer_phone: '5125550123',
         employer_contact: 'Jane Doe',
         employer_email: 'jane@example.com',
-        hiring_result: 'not_hired',
+        hiring_result: true,
         start_date: null,
         application_filed: true,
         result_other: null,
@@ -748,9 +775,7 @@ describe('Activity API', () => {
         account_id: 999,
         employer_zip: '00123',
         employer_phone: '(512) 555-0123',
-        start_date: '',
         application_filed: true,
-        hiring_result: 'hired',
       }),
     })
 
@@ -763,7 +788,6 @@ describe('Activity API', () => {
     assert.equal(savedActivity?.employer_zip, '00123')
     assert.equal(savedActivity?.employer_phone, '5125550123')
     assert.equal(savedActivity?.activity_date, '2026-11-12')
-    assert.equal(savedActivity?.start_date, null)
     assert.equal(savedActivity?.application_filed, true)
   })
 
@@ -776,7 +800,6 @@ describe('Activity API', () => {
 
     assert.equal(response.status, 201)
     assert.equal(savedActivity?.activity_date, null)
-    assert.equal(savedActivity?.hiring_result, null)
     assert.equal(savedActivity?.application_filed, false)
   })
 
@@ -820,7 +843,7 @@ describe('Activity API', () => {
         job_title: 'Engineer',
         employer_phone: '(512) 555-0199',
         employer_zip: '00123',
-        hiring_result: 'not_hired',
+        hiring_result: false,
         start_date: '',
         application_filed: true,
         notes: '',
@@ -834,10 +857,83 @@ describe('Activity API', () => {
     assert.equal(savedActivity?.job_title, 'Engineer')
     assert.equal(savedActivity?.employer_phone, '5125550199')
     assert.equal(savedActivity?.employer_zip, '00123')
-    assert.equal(savedActivity?.hiring_result, 'not_hired')
-    assert.equal(savedActivity?.start_date, null)
+    assert.equal('hiring_result' in (savedActivity ?? {}), false)
+    assert.equal('start_date' in (savedActivity ?? {}), false)
     assert.equal(savedActivity?.notes, null)
     assert.equal(savedActivity?.application_filed, true)
+  })
+
+  it('updates only the owned activity rejection status in either direction', async () => {
+    activities = [{ ...createActivityRecord(42), job_title: 'Engineer' }]
+    for (const rejected of [true, false]) {
+      const response = await fetch(`${baseUrl}/api/activities/42/rejection`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rejected }),
+      })
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), { id: 42 })
+      assert.equal(activities[0].hiring_result, rejected)
+      assert.equal(activities[0].job_title, 'Engineer')
+      assert.equal(lastAccountId, authenticatedAccount.id)
+    }
+    activityOwners.set(42, authenticatedAccount.id + 1)
+    const otherOwner = await fetch(`${baseUrl}/api/activities/42/rejection`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rejected: true }),
+    })
+    assert.equal(otherOwner.status, 404)
+    assert.equal(activities[0].hiring_result, false)
+    activityOwners.delete(42)
+    activities = []
+  })
+
+  it('rejects invalid rejection updates and untrusted origins', async () => {
+    for (const body of [{}, { rejected: 1 }, { rejected: 'true' }, null]) {
+      const response = await fetch(`${baseUrl}/api/activities/42/rejection`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      assert.equal(response.status, 400)
+    }
+    const invalidId = await fetch(`${baseUrl}/api/activities/0/rejection`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rejected: true }),
+    })
+    assert.equal(invalidId.status, 400)
+    const untrusted = await globalThis.fetch(
+      `${baseUrl}/api/activities/42/rejection`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: `${sessionCookieName}=${sessionToken}`,
+          Origin: 'https://untrusted.example',
+        },
+        body: JSON.stringify({ rejected: true }),
+      },
+    )
+    assert.equal(untrusted.status, 403)
+  })
+
+  it('returns a generic error when a rejection update fails', async () => {
+    updateFailure = true
+    try {
+      const response = await fetch(`${baseUrl}/api/activities/42/rejection`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rejected: true }),
+      })
+      assert.equal(response.status, 500)
+      assert.deepEqual(await response.json(), {
+        error: 'The rejection status could not be updated. Please try again.',
+      })
+    } finally {
+      updateFailure = false
+    }
   })
 
   it('does not update an activity owned by another account', async () => {

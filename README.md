@@ -292,6 +292,9 @@ restart, or rollback.
   modal for each record with the same Job Source controls, and a delete action
   with confirmation. Existing unrecognized Job Source values are shown as
   Other when editing; saving LinkedIn or Indeed clears the Job Source URL.
+  The **Rejection received** checkbox saves immediately; new activities start
+  unchecked. Existing Start Date values remain stored but are no longer shown
+  or changed by the activity form.
 - `/export` — paginated activity selection with the same page sizes and default,
   cross-page checkboxes, a 10-activity selection limit, selected-record removal,
   and a print preview.
@@ -301,6 +304,15 @@ restart, or rollback.
 The form submits to the local API and retains its values after both successful
 and unsuccessful saves. TWC uses Vite port `5174` and Express port `3002`;
 Hypori uses separate ports `5173` and `3001` so both projects can run at once.
+
+Existing databases must be migrated manually before running this version:
+`work_search_activities.hiring_result` must be a non-null `TINYINT(1)` with
+default `0` and a check constraint allowing only `0` and `1`. Back up first;
+repurposing the old enum discards its Hired/Not Hired values. Stop old
+application processes during the schema and application cutover. The local
+setup command checks the column and does not perform this destructive
+conversion automatically. Production migration and deployment require
+separate approval.
 
 ## Checks
 

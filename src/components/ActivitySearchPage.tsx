@@ -45,6 +45,9 @@ function ActivitySearchPage({
   const [totalPages, setTotalPages] = useState(0)
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [updatingRejections, setUpdatingRejections] = useState<Set<number>>(
+    () => new Set(),
+  )
   const viewButtonRef = useRef<HTMLButtonElement | null>(null)
   const editButtonRef = useRef<HTMLButtonElement | null>(null)
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -139,6 +142,51 @@ function ActivitySearchPage({
     setRefreshVersion((version) => version + 1)
   }
 
+  async function handleRejectionChange(
+    activity: SearchActivity,
+    rejected: boolean,
+  ) {
+    onNoticeChange(null)
+    setUpdatingRejections((current) => new Set(current).add(activity.id))
+    setActivities((current) =>
+      current.map((item) =>
+        item.id === activity.id ? { ...item, hiring_result: rejected } : item,
+      ),
+    )
+    try {
+      const response = await fetchActivityApi(
+        `/api/activities/${activity.id}/rejection`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rejected }),
+        },
+      )
+      if (!response.ok) {
+        throw new Error(`Rejection update returned HTTP ${response.status}.`)
+      }
+    } catch {
+      setActivities((current) =>
+        current.map((item) =>
+          item.id === activity.id
+            ? { ...item, hiring_result: activity.hiring_result }
+            : item,
+        ),
+      )
+      onNoticeChange({
+        type: 'error',
+        message:
+          'The rejection status could not be confirmed. Refresh the page to check it.',
+      })
+    } finally {
+      setUpdatingRejections((current) => {
+        const next = new Set(current)
+        next.delete(activity.id)
+        return next
+      })
+    }
+  }
+
   async function handleDelete(id: number) {
     onNoticeChange(null)
     setDeletingId(id)
@@ -216,6 +264,7 @@ function ActivitySearchPage({
               Rows per page
               <select
                 value={pageSize}
+                disabled={updatingRejections.size > 0}
                 onChange={(event) =>
                   handlePageSizeChange(event.currentTarget.value)
                 }
@@ -243,6 +292,7 @@ function ActivitySearchPage({
                   <th scope="col">Date of Activity</th>
                   <th scope="col">Employer/Agency Name</th>
                   <th scope="col">Job Title</th>
+                  <th scope="col">Rejection received</th>
                   <th scope="col" aria-label="Delete activity"></th>
                 </tr>
               </thead>
@@ -267,6 +317,7 @@ function ActivitySearchPage({
                         className="view-activity-button"
                         type="button"
                         aria-label={`Edit activity for ${displayValue(activity.employer_name)}`}
+                        disabled={updatingRejections.size > 0}
                         onClick={(event) => {
                           editButtonRef.current = event.currentTarget
                           setEditingActivity(activity)
@@ -279,12 +330,29 @@ function ActivitySearchPage({
                     <td>{displayValue(activity.employer_name)}</td>
                     <td>{displayValue(activity.job_title)}</td>
                     <td>
+                      <input
+                        type="checkbox"
+                        className="export-activity-checkbox"
+                        aria-label={`Rejection received for ${displayValue(activity.employer_name)}, ${displayValue(activity.job_title)}`}
+                        checked={activity.hiring_result}
+                        disabled={updatingRejections.has(activity.id)}
+                        onChange={(event) => {
+                          void handleRejectionChange(
+                            activity,
+                            event.currentTarget.checked,
+                          )
+                        }}
+                      />
+                    </td>
+                    <td>
                       <button
                         className="delete-activity-button"
                         type="button"
                         aria-label={`Delete activity for ${displayValue(activity.employer_name)}`}
                         title="Delete activity"
-                        disabled={deletingId !== null}
+                        disabled={
+                          deletingId !== null || updatingRejections.size > 0
+                        }
                         onClick={(event) => {
                           deleteButtonRef.current = event.currentTarget
                           setActivityToDelete(activity)
@@ -315,7 +383,7 @@ function ActivitySearchPage({
               <button
                 className="button button-secondary"
                 type="button"
-                disabled={currentPage <= 1}
+                disabled={currentPage <= 1 || updatingRejections.size > 0}
                 onClick={() => setCurrentPage((page) => page - 1)}
               >
                 Previous
@@ -326,7 +394,9 @@ function ActivitySearchPage({
               <button
                 className="button button-secondary"
                 type="button"
-                disabled={currentPage >= totalPages}
+                disabled={
+                  currentPage >= totalPages || updatingRejections.size > 0
+                }
                 onClick={() => setCurrentPage((page) => page + 1)}
               >
                 Next

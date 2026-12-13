@@ -32,6 +32,8 @@ export function loadDemoActivityLimit(
 
 export interface ActivityRecord extends ActivityInput {
   id: number
+  hiring_result: boolean
+  start_date: string | null
 }
 
 export interface ActivityRepository {
@@ -44,6 +46,12 @@ export interface ActivityRepository {
     accountId: number,
     id: number,
     activity: ActivityInput,
+    demo?: DemoWriteContext,
+  ): Promise<boolean>
+  updateRejectionStatus(
+    accountId: number,
+    id: number,
+    rejected: boolean,
     demo?: DemoWriteContext,
   ): Promise<boolean>
   deleteActivity(
@@ -85,7 +93,7 @@ interface ActivityRow extends RowDataPacket {
   employer_phone: string | null
   employer_contact: string | null
   employer_email: string | null
-  hiring_result: ActivityInput['hiring_result']
+  hiring_result: number
   start_date: string | null
   application_filed: number
   result_other: string | null
@@ -101,6 +109,9 @@ interface ActivityIdRow extends RowDataPacket {
 }
 
 function mapActivityRow(row: ActivityRow): ActivityRecord {
+  if (row.hiring_result !== 0 && row.hiring_result !== 1) {
+    throw new Error('Invalid activity rejection status in database.')
+  }
   return {
     id: row.id,
     activity_date: row.activity_date,
@@ -116,7 +127,7 @@ function mapActivityRow(row: ActivityRow): ActivityRecord {
     employer_phone: row.employer_phone,
     employer_contact: row.employer_contact,
     employer_email: row.employer_email,
-    hiring_result: row.hiring_result,
+    hiring_result: row.hiring_result === 1,
     start_date: row.start_date,
     application_filed: Boolean(row.application_filed),
     result_other: row.result_other,
@@ -247,12 +258,10 @@ export class MySqlActivityRepository implements ActivityRepository {
         employer_phone,
         employer_contact,
         employer_email,
-        hiring_result,
-        start_date,
         application_filed,
         result_other,
         notes
-      ) ${predicate ? 'SELECT' : 'VALUES ('} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${predicate ? ` WHERE ${predicate}` : ')'}`,
+      ) ${predicate ? 'SELECT' : 'VALUES ('} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${predicate ? ` WHERE ${predicate}` : ')'}`,
           [
             accountId,
             activity.activity_date,
@@ -268,8 +277,6 @@ export class MySqlActivityRepository implements ActivityRepository {
             activity.employer_phone,
             activity.employer_contact,
             activity.employer_email,
-            activity.hiring_result,
-            activity.start_date,
             activity.application_filed,
             activity.result_other,
             activity.notes,
@@ -311,8 +318,6 @@ export class MySqlActivityRepository implements ActivityRepository {
         employer_phone = ?,
         employer_contact = ?,
         employer_email = ?,
-        hiring_result = ?,
-        start_date = ?,
         application_filed = ?,
         result_other = ?,
         notes = ?,
@@ -332,8 +337,6 @@ export class MySqlActivityRepository implements ActivityRepository {
             activity.employer_phone,
             activity.employer_contact,
             activity.employer_email,
-            activity.hiring_result,
-            activity.start_date,
             activity.application_filed,
             activity.result_other,
             activity.notes,
@@ -347,6 +350,37 @@ export class MySqlActivityRepository implements ActivityRepository {
           return true
         }
 
+        if (recheckDemo) {
+          await recheckDemo()
+        }
+        const [rows] = await connection.execute<ActivityIdRow[]>(
+          'SELECT id FROM work_search_activities WHERE id = ? AND account_id = ? LIMIT 1',
+          [id, accountId],
+        )
+        return rows.length > 0
+      },
+    )
+  }
+
+  async updateRejectionStatus(
+    accountId: number,
+    id: number,
+    rejected: boolean,
+    demo?: DemoWriteContext,
+  ): Promise<boolean> {
+    return this.writeActivity(
+      accountId,
+      demo,
+      false,
+      async (connection, predicate, parameters, recheckDemo) => {
+        const [result] = await connection.execute<ResultSetHeader>(
+          `UPDATE work_search_activities SET hiring_result = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND account_id = ?${predicate ? ` AND ${predicate}` : ''}`,
+          [rejected, id, accountId, ...parameters],
+        )
+        if (result.affectedRows > 0) {
+          return true
+        }
         if (recheckDemo) {
           await recheckDemo()
         }

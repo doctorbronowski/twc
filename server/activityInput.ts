@@ -12,8 +12,6 @@ export interface ActivityInput {
   employer_phone: string | null
   employer_contact: string | null
   employer_email: string | null
-  hiring_result: 'hired' | 'not_hired' | null
-  start_date: string | null
   application_filed: boolean
   result_other: string | null
   notes: string | null
@@ -89,13 +87,6 @@ export function parseActivity(value: unknown): ParsedActivity {
   const employerPhone = optionalPhone(value.employer_phone)
   const employerContact = optionalText(value.employer_contact, 255)
   const employerEmail = optionalText(value.employer_email, 255)
-  const hiringResult =
-    value.hiring_result === undefined ||
-    value.hiring_result === null ||
-    value.hiring_result === ''
-      ? null
-      : value.hiring_result
-  const startDate = optionalDate(value.start_date)
   const resultOther = optionalText(value.result_other, 255)
   const notes = optionalText(value.notes, 65_535)
   const applicationFiled =
@@ -115,10 +106,6 @@ export function parseActivity(value: unknown): ParsedActivity {
     employerPhone === invalid ||
     employerContact === invalid ||
     employerEmail === invalid ||
-    (hiringResult !== null &&
-      hiringResult !== 'hired' &&
-      hiringResult !== 'not_hired') ||
-    startDate === invalid ||
     typeof applicationFiled !== 'boolean' ||
     resultOther === invalid ||
     notes === invalid
@@ -142,8 +129,6 @@ export function parseActivity(value: unknown): ParsedActivity {
       employer_phone: employerPhone,
       employer_contact: employerContact,
       employer_email: employerEmail,
-      hiring_result: hiringResult,
-      start_date: startDate,
       application_filed: applicationFiled,
       result_other: resultOther,
       notes,

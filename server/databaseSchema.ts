@@ -13,14 +13,15 @@ export const activitySchemaStatement = `CREATE TABLE IF NOT EXISTS work_search_a
   employer_phone VARCHAR(10) NULL,
   employer_contact VARCHAR(255) NULL,
   employer_email VARCHAR(255) NULL,
-  hiring_result ENUM('hired', 'not_hired') NULL,
+  hiring_result TINYINT(1) NOT NULL DEFAULT 0,
   start_date DATE NULL,
   application_filed TINYINT(1) NOT NULL DEFAULT 0,
   result_other VARCHAR(255) NULL,
   notes TEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (id)
+  PRIMARY KEY (id),
+  CONSTRAINT chk_hiring_result_boolean CHECK (hiring_result IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
 
 export function isUnsignedIntColumnType(columnType: string): boolean {

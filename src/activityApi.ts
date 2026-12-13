@@ -96,8 +96,6 @@ export function isSearchActivity(value: unknown): value is SearchActivity {
     return false
   }
 
-  const hiringResult = value.hiring_result
-
   return (
     typeof value.id === 'number' &&
     Number.isSafeInteger(value.id) &&
@@ -105,9 +103,7 @@ export function isSearchActivity(value: unknown): value is SearchActivity {
     nullableStringFields.every(
       (field) => value[field] === null || typeof value[field] === 'string',
     ) &&
-    (hiringResult === null ||
-      hiringResult === 'hired' ||
-      hiringResult === 'not_hired') &&
+    typeof value.hiring_result === 'boolean' &&
     typeof value.application_filed === 'boolean'
   )
 }

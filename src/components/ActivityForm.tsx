@@ -14,8 +14,6 @@ export interface ActivityFormValues {
   employer_phone: string
   employer_contact: string
   employer_email: string
-  hiring_result: '' | 'hired' | 'not_hired'
-  start_date: string
   application_filed: boolean
   result_other: string
   notes: string
@@ -48,8 +46,6 @@ const initialActivity: ActivityFormValues = {
   employer_phone: '',
   employer_contact: '',
   employer_email: '',
-  hiring_result: '',
-  start_date: '',
   application_filed: false,
   result_other: '',
   notes: '',
@@ -392,53 +388,6 @@ function ActivityForm({
       <fieldset className="form-section">
         <legend>Application result</legend>
         <div className="form-grid">
-          <div className="form-field">
-            <fieldset className="choice-field">
-              <legend className="field-label">Hired/Not Hired</legend>
-              <div className="choice-group">
-                <label className="choice">
-                  <input
-                    type="radio"
-                    name="hiring_result"
-                    value="hired"
-                    checked={activity.hiring_result === 'hired'}
-                    onChange={() => updateField('hiring_result', 'hired')}
-                  />
-                  <span>Hired</span>
-                </label>
-                <label className="choice">
-                  <input
-                    type="radio"
-                    name="hiring_result"
-                    value="not_hired"
-                    checked={activity.hiring_result === 'not_hired'}
-                    onChange={() =>
-                      setActivity((currentActivity) => ({
-                        ...currentActivity,
-                        hiring_result: 'not_hired',
-                        start_date: '',
-                      }))
-                    }
-                  />
-                  <span>Not Hired</span>
-                </label>
-              </div>
-            </fieldset>
-          </div>
-          {activity.hiring_result === 'hired' && (
-            <div className="form-field">
-              <label htmlFor="start-date">Start Date</label>
-              <input
-                id="start-date"
-                name="start_date"
-                type="date"
-                value={activity.start_date}
-                onChange={(event) =>
-                  updateField('start_date', event.target.value)
-                }
-              />
-            </div>
-          )}
           <div className="form-field checkbox-field">
             <label className="choice checkbox-choice">
               <input

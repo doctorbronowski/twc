@@ -352,6 +352,56 @@ export function createApp(repository: ActivityRepository, options: AppOptions) {
     },
   )
 
+  app.patch(
+    '/api/activities/:id/rejection',
+    requireTrustedActivityOrigin,
+    async (request, response) => {
+      const accountId = getAuthenticatedAccountId(request, response)
+      if (accountId === null) {
+        return
+      }
+      const id = parseActivityId(request.params.id)
+      if (id === null) {
+        response.status(400).json({ error: 'Activity ID is invalid.' })
+        return
+      }
+      if (
+        typeof request.body !== 'object' ||
+        request.body === null ||
+        Array.isArray(request.body) ||
+        typeof request.body.rejected !== 'boolean'
+      ) {
+        response.status(400).json({ error: 'Rejection status is invalid.' })
+        return
+      }
+
+      try {
+        const updated = await repository.updateRejectionStatus(
+          accountId,
+          id,
+          request.body.rejected,
+          getDemoWriteContext(request),
+        )
+        if (!updated) {
+          response.status(404).json({ error: 'Activity was not found.' })
+          return
+        }
+        response.json({ id })
+      } catch (error) {
+        if (handleDemoActivityError(error, response)) {
+          return
+        }
+        console.error(
+          'Unable to update rejection status:',
+          error instanceof Error ? error.message : 'Unknown database error',
+        )
+        response.status(500).json({
+          error: 'The rejection status could not be updated. Please try again.',
+        })
+      }
+    },
+  )
+
   app.delete(
     '/api/activities/:id',
     requireTrustedActivityOrigin,

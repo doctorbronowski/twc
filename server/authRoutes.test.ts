@@ -133,6 +133,9 @@ describe('Authentication API', () => {
     async updateActivity(_accountId, _id) {
       return true
     },
+    async updateRejectionStatus() {
+      return true
+    },
     async deleteActivity() {
       return true
     },

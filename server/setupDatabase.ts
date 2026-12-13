@@ -105,6 +105,26 @@ async function ensureJobSourceUrlColumn() {
   }
 }
 
+async function ensureRejectionColumn() {
+  const [columns] = await connection.execute<AccountKindColumnRow[]>(
+    `SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    ['twc', 'work_search_activities', 'hiring_result'],
+  )
+  const column = columns[0]
+  if (
+    !column ||
+    !/^tinyint(?:\(1\))?$/i.test(column.COLUMN_TYPE) ||
+    column.IS_NULLABLE !== 'NO' ||
+    !['0', "'0'"].includes(String(column.COLUMN_DEFAULT))
+  ) {
+    throw new Error(
+      'work_search_activities.hiring_result must be TINYINT(1) NOT NULL DEFAULT 0; migrate the existing column manually before continuing.',
+    )
+  }
+}
+
 async function ensureActivityAccountIdColumn() {
   const [columns] = await connection.execute<ActivityAccountColumnRow[]>(
     `SELECT COLUMN_TYPE
@@ -227,6 +247,7 @@ try {
   await connection.changeUser({ database: 'twc' })
 
   await connection.query(activitySchemaStatement)
+  await ensureRejectionColumn()
   await renameActivityColumn('work_search_type', 'job_source')
   await renameActivityColumn('job_type', 'job_title')
   await ensureJobSourceUrlColumn()

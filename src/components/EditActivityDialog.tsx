@@ -26,8 +26,6 @@ function toFormValues(activity: SearchActivity): ActivityFormValues {
     employer_phone: formatPhone(activity.employer_phone ?? ''),
     employer_contact: activity.employer_contact ?? '',
     employer_email: activity.employer_email ?? '',
-    hiring_result: activity.hiring_result ?? '',
-    start_date: activity.start_date ?? '',
     application_filed: activity.application_filed,
     result_other: activity.result_other ?? '',
     notes: activity.notes ?? '',
