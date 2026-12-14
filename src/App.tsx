@@ -5,6 +5,7 @@ import {
   useEffect,
   useState,
 } from 'react'
+import { getEarliestReminderDate } from '../server/reminderDate.ts'
 import { fetchActivityApi, setActivityDemoAccount } from './activityApi.ts'
 import ActivityExportPage from './components/ActivityExportPage.tsx'
 import ActivityForm, {
@@ -321,6 +322,7 @@ interface AccountDetails {
   email: string
   emailVerified: boolean
   pendingEmail: string | null
+  reminderDate: string | null
 }
 
 function isAccountDetailsResponse(
@@ -332,7 +334,9 @@ function isAccountDetailsResponse(
     typeof value.account.email === 'string' &&
     typeof value.account.emailVerified === 'boolean' &&
     (value.account.pendingEmail === null ||
-      typeof value.account.pendingEmail === 'string')
+      typeof value.account.pendingEmail === 'string') &&
+    (value.account.reminderDate === null ||
+      typeof value.account.reminderDate === 'string')
   )
 }
 
@@ -395,6 +399,13 @@ function ManageAccountPage(props: ProtectedPageProps) {
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>(
     'loading',
   )
+  const [reminderDate, setReminderDate] = useState('')
+  const [minimumReminderDate, setMinimumReminderDate] = useState(() =>
+    getEarliestReminderDate(new Date()),
+  )
+  const [isSavingReminder, setIsSavingReminder] = useState(false)
+  const [reminderError, setReminderError] = useState<string | null>(null)
+  const [reminderSuccess, setReminderSuccess] = useState<string | null>(null)
   const [newEmail, setNewEmail] = useState('')
   const [emailChangePassword, setEmailChangePassword] = useState('')
   const [isEmailChangeSubmitting, setIsEmailChangeSubmitting] = useState(false)
@@ -421,6 +432,7 @@ function ManageAccountPage(props: ProtectedPageProps) {
       .then((details) => {
         if (active) {
           setAccount(details)
+          setReminderDate(details.reminderDate ?? '')
           setLoadState('loaded')
         }
       })
@@ -434,6 +446,58 @@ function ManageAccountPage(props: ProtectedPageProps) {
       active = false
     }
   }, [])
+
+  async function saveReminderDate(date: string | null) {
+    setReminderError(null)
+    setReminderSuccess(null)
+    setIsSavingReminder(true)
+
+    try {
+      const response = await fetchActivityApi('/api/auth/account/reminder', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reminderDate: date }),
+      })
+      const body = await readResponseBody(response)
+      if (!response.ok) {
+        dispatchSessionExpiredIfNeeded(response, body)
+        setReminderError(
+          apiErrorMessage(
+            body,
+            'The reminder date could not be saved. Please try again.',
+          ),
+        )
+        return
+      }
+      if (!isRecord(body) || body.reminderDate !== date) {
+        throw new Error('The reminder response was invalid.')
+      }
+
+      setAccount((current) =>
+        current ? { ...current, reminderDate: date } : current,
+      )
+      setReminderDate(date ?? '')
+      setReminderSuccess(
+        date === null ? 'Reminder date cleared.' : 'Reminder date saved.',
+      )
+    } catch {
+      setReminderError(
+        'The reminder change could not be confirmed. Refresh the page to check it.',
+      )
+    } finally {
+      setIsSavingReminder(false)
+    }
+  }
+
+  function handleReminderSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!reminderDate) {
+      setReminderError('Choose a payment-request date.')
+      setReminderSuccess(null)
+      return
+    }
+    void saveReminderDate(reminderDate)
+  }
 
   async function handleEmailChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -688,6 +752,80 @@ function ManageAccountPage(props: ProtectedPageProps) {
           </dl>
         )}
       </section>
+      <section className="page-section" aria-labelledby="reminder-title">
+        <div className="section-heading">
+          <h2 id="reminder-title">Schedule Reminder Email</h2>
+        </div>
+        {loadState === 'loading' && (
+          <p role="status">Loading reminder settings…</p>
+        )}
+        {loadState === 'error' && (
+          <p className="auth-error" role="alert">
+            Reminder settings are unavailable. Refresh the page to try again.
+          </p>
+        )}
+        {loadState === 'loaded' && account && (
+          <form
+            className="auth-form account-form-card"
+            onSubmit={handleReminderSubmit}
+          >
+            <p>
+              Choose your payment-request date to receive reminders every two
+              weeks, one day before each scheduled date. You only need to set
+              this date once - you'll receive an email reminder every two weeks
+              starting from this date.
+            </p>
+            {reminderError && (
+              <p className="auth-error" role="alert">
+                {reminderError}
+              </p>
+            )}
+            {reminderSuccess && (
+              <p className="auth-success" role="status">
+                {reminderSuccess}
+              </p>
+            )}
+            <div className="form-field">
+              <label htmlFor="reminder-date">Payment-request date</label>
+              <input
+                id="reminder-date"
+                name="reminder_date"
+                type="date"
+                required
+                min={minimumReminderDate}
+                value={reminderDate}
+                disabled={isSavingReminder}
+                onFocus={() =>
+                  setMinimumReminderDate(getEarliestReminderDate(new Date()))
+                }
+                onChange={(event) => {
+                  setMinimumReminderDate(getEarliestReminderDate(new Date()))
+                  setReminderDate(event.target.value)
+                  setReminderError(null)
+                  setReminderSuccess(null)
+                }}
+              />
+            </div>
+            <div className="account-action-buttons">
+              <button
+                className="button button-primary"
+                type="submit"
+                disabled={isSavingReminder}
+              >
+                {isSavingReminder ? 'Saving…' : 'Save reminder date'}
+              </button>
+              <button
+                className="button button-secondary"
+                type="button"
+                disabled={isSavingReminder || account.reminderDate === null}
+                onClick={() => void saveReminderDate(null)}
+              >
+                Clear reminder date
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
       <section className="page-section" aria-labelledby="change-email-title">
         <div className="section-heading">
           <h2 id="change-email-title">Change email address</h2>
@@ -879,9 +1017,9 @@ function ManageAccountPage(props: ProtectedPageProps) {
         </div>
         <p className="account-deactivation-warning">
           Deactivation signs you out and blocks future sign-in. Your account
-          email and work-search activities remain stored. Self-service
-          reactivation is not available; contact an administrator if you need
-          access restored.
+          email and work-search activities remain stored, but your reminder date
+          is cleared. Self-service reactivation is not available; contact an
+          administrator if you need access restored.
         </p>
         {deactivationError && (
           <p className="auth-error" role="alert">

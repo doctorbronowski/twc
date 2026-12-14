@@ -377,6 +377,33 @@ export function createAuthRouter(
     },
   )
 
+  router.put(
+    '/account/reminder',
+    requireTrustedOrigin,
+    requireAuthentication(service),
+    requireRegularAccount,
+    async (request, response) => {
+      const user = request.authenticatedUser
+      if (!user) {
+        response.status(401).json({ error: 'Authentication is required.' })
+        return
+      }
+      try {
+        const reminderDate = await service.updateReminderDate(
+          user.id,
+          requestBody(request).reminderDate,
+        )
+        response.json({ reminderDate })
+      } catch (error) {
+        if (error instanceof AuthError && error.code === 'invalid-input') {
+          response.status(400).json({ error: error.message })
+          return
+        }
+        writeUnexpectedError('update reminder settings', error, response)
+      }
+    },
+  )
+
   router.post(
     '/account/deactivate',
     requireTrustedOrigin,

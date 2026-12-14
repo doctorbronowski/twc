@@ -217,6 +217,36 @@ async function ensureAccountDisabledAtColumn() {
   }
 }
 
+async function checkReminderSchema() {
+  const [columns] = await connection.execute<AccountDisabledColumnRow[]>(
+    `SELECT COLUMN_TYPE, IS_NULLABLE
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    ['twc', 'account', 'reminder_date'],
+  )
+  if (
+    columns[0]?.COLUMN_TYPE.toLowerCase() !== 'datetime' ||
+    columns[0].IS_NULLABLE !== 'YES'
+  ) {
+    throw new Error(
+      'account.reminder_date must be nullable DATETIME; apply the reminder migration manually before continuing.',
+    )
+  }
+  const [tables] = await connection.execute<
+    (RowDataPacket & { TABLE_NAME: string })[]
+  >(
+    `SELECT TABLE_NAME FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN
+        ('reminder_schedules', 'reminder_occurrences', 'reminder_send_attempts', 'reminder_quota_lock')`,
+    ['twc'],
+  )
+  if (tables.length !== 4) {
+    throw new Error(
+      'Apply the reminder tables migration manually before continuing.',
+    )
+  }
+}
+
 async function ensureAccountKindColumn() {
   const [columns] = await connection.execute<AccountKindColumnRow[]>(
     `SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT
@@ -258,6 +288,7 @@ try {
   await ensurePendingEmailIndex()
   await ensureAccountDisabledAtColumn()
   await ensureAccountKindColumn()
+  await checkReminderSchema()
   await ensureActivityAccountIdColumn()
   await ensureActivityAccountIdIndex()
   await connection.query(

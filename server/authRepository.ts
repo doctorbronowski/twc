@@ -8,7 +8,9 @@ import type {
   CreateSessionResult,
   EmailChangeCompletionResult,
   EmailChangeRequestResult,
+  ReminderUpdateResult,
 } from './auth.ts'
+import { isAllowedReminderDate, isReminderDate } from './reminderDate.ts'
 
 interface AccountRow extends RowDataPacket {
   id: number
@@ -58,6 +60,91 @@ export class MySqlAuthRepository implements AuthRepository {
 
   constructor(pool: Pool) {
     this.pool = pool
+  }
+
+  async getReminderDate(accountId: number): Promise<string | null> {
+    const [rows] = await this.pool.execute<
+      (RowDataPacket & { reminder_date: string | null })[]
+    >(
+      `SELECT DATE_FORMAT(reminder_date, '%Y-%m-%d') AS reminder_date
+        FROM \`account\` WHERE id = ? AND kind = 'regular' AND disabled_at IS NULL`,
+      [accountId],
+    )
+    if (!rows[0]) {
+      throw new Error('Unable to read reminder settings for the account.')
+    }
+    const date = rows[0].reminder_date
+    if (date !== null && !isReminderDate(date)) {
+      throw new Error('The saved reminder date is invalid.')
+    }
+    return date
+  }
+
+  async updateReminderDate(
+    accountId: number,
+    date: string | null,
+  ): Promise<ReminderUpdateResult> {
+    const connection = await this.pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      const [accounts] = await connection.execute<
+        (RowDataPacket & { reminder_date: string | null; now_utc: string })[]
+      >(
+        `SELECT DATE_FORMAT(reminder_date, '%Y-%m-%d') AS reminder_date,
+            DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%fZ') AS now_utc
+          FROM \`account\` WHERE id = ? AND kind = 'regular'
+            AND disabled_at IS NULL AND email_verified_at IS NOT NULL FOR UPDATE`,
+        [accountId],
+      )
+      if (!accounts[0]) {
+        await connection.commit()
+        return 'not-found'
+      }
+      if (accounts[0].reminder_date === date) {
+        if (date !== null) {
+          const [schedules] = await connection.execute<RowDataPacket[]>(
+            'SELECT account_id FROM reminder_schedules WHERE account_id = ? FOR UPDATE',
+            [accountId],
+          )
+          if (!schedules[0]) {
+            throw new Error('Reminder schedule metadata is missing.')
+          }
+        }
+        await connection.commit()
+        return 'updated'
+      }
+      if (
+        date !== null &&
+        !isAllowedReminderDate(date, new Date(accounts[0].now_utc))
+      ) {
+        await connection.commit()
+        return 'invalid-date'
+      }
+      await connection.execute(
+        'UPDATE `account` SET reminder_date = ? WHERE id = ?',
+        [date === null ? null : `${date} 00:00:00`, accountId],
+      )
+      await connection.execute(
+        `INSERT INTO reminder_schedules (account_id, revision, activated_at_utc)
+          VALUES (?, 1, UTC_TIMESTAMP(3))
+          ON DUPLICATE KEY UPDATE revision = revision + 1,
+            activated_at_utc = UTC_TIMESTAMP(3)`,
+        [accountId],
+      )
+      await connection.execute(
+        `UPDATE reminder_occurrences SET status = 'cancelled',
+          updated_at_utc = UTC_TIMESTAMP(3)
+          WHERE account_id = ? AND status IN ('pending', 'failed')`,
+        [accountId],
+      )
+      await connection.commit()
+      return 'updated'
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
   }
 
   async findAccountByUsername(username: string): Promise<AuthAccount | null> {
@@ -357,8 +444,21 @@ export class MySqlAuthRepository implements AuthRepository {
         `UPDATE \`account\`
           SET disabled_at = CURRENT_TIMESTAMP(3),
               pending_email = NULL,
+              reminder_date = NULL,
               updated_at = CURRENT_TIMESTAMP(3)
           WHERE id = ? AND disabled_at IS NULL`,
+        [accountId],
+      )
+      await connection.execute(
+        `UPDATE reminder_schedules
+          SET revision = revision + 1, activated_at_utc = UTC_TIMESTAMP(3)
+          WHERE account_id = ?`,
+        [accountId],
+      )
+      await connection.execute(
+        `UPDATE reminder_occurrences SET status = 'cancelled',
+          updated_at_utc = UTC_TIMESTAMP(3)
+          WHERE account_id = ? AND status IN ('pending', 'failed')`,
         [accountId],
       )
       await connection.execute('DELETE FROM sessions WHERE account_id = ?', [

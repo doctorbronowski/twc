@@ -86,6 +86,12 @@ describe('Activity API', () => {
     async findAccountById(id) {
       return id === authenticatedAccount.id ? authenticatedAccount : null
     },
+    async getReminderDate() {
+      return null
+    },
+    async updateReminderDate() {
+      return 'updated'
+    },
     async createAccount() {
       return null
     },

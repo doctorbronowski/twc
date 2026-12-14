@@ -24,6 +24,7 @@ describe('Authentication API', () => {
     string,
     { sessionId: number; accountId: number; expiresAt: number }
   >()
+  let reminderDate: string | null = null
   let baseUrl: string
   let server: ReturnType<ReturnType<typeof createApp>['listen']>
 
@@ -33,6 +34,16 @@ describe('Authentication API', () => {
     },
     async findAccountById(id) {
       return id === account.id ? account : null
+    },
+    async getReminderDate() {
+      return reminderDate
+    },
+    async updateReminderDate(id, date) {
+      if (id !== account.id || account.disabledAt !== null) {
+        return 'not-found'
+      }
+      reminderDate = date
+      return 'updated'
     },
     async createAccount() {
       return null
@@ -181,6 +192,7 @@ describe('Authentication API', () => {
   beforeEach(() => {
     sessions.clear()
     account.kind = 'regular'
+    reminderDate = null
   })
 
   it('rejects auth requests from untrusted or missing origins', async () => {
@@ -419,8 +431,66 @@ describe('Authentication API', () => {
         email: account.username,
         emailVerified: true,
         pendingEmail: null,
+        reminderDate: null,
       },
     })
+  })
+
+  it('saves and clears reminder dates only for authenticated regular accounts from trusted origins', async () => {
+    const url = `${baseUrl}/api/auth/account/reminder`
+    const anonymous = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Origin: allowedOrigin },
+      body: JSON.stringify({ reminderDate: '2099-01-15' }),
+    })
+    assert.equal(anonymous.status, 401)
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: allowedOrigin },
+      body: JSON.stringify({
+        email: account.username,
+        password: 'SecurePassword123',
+      }),
+    })
+    const cookie = login.headers.get('set-cookie')?.split(';')[0]
+    assert.ok(cookie)
+    const send = (body: unknown, origin = allowedOrigin) =>
+      fetch(url, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: origin,
+          Cookie: cookie,
+        },
+        body: JSON.stringify(body),
+      })
+    assert.equal(
+      (await send({ reminderDate: '2099-01-15' }, 'https://untrusted.example'))
+        .status,
+      403,
+    )
+    assert.equal((await send({ reminderDate: '2026-02-30' })).status, 400)
+    assert.equal((await send({})).status, 400)
+    const saved = await send({ reminderDate: '2099-01-15', accountId: 99 })
+    assert.equal(saved.status, 200)
+    assert.deepEqual(await saved.json(), { reminderDate: '2099-01-15' })
+    const details = await fetch(`${baseUrl}/api/auth/account`, {
+      headers: { Cookie: cookie },
+    })
+    assert.deepEqual(await details.json(), {
+      account: {
+        email: account.username,
+        emailVerified: true,
+        pendingEmail: null,
+        reminderDate: '2099-01-15',
+      },
+    })
+    const cleared = await send({ reminderDate: null })
+    assert.equal(cleared.status, 200)
+    assert.deepEqual(await cleared.json(), { reminderDate: null })
+    account.kind = 'demo'
+    assert.equal((await send({ reminderDate: '2099-01-15' })).status, 403)
   })
 
   it('requires authentication and a trusted origin to request an email change', async () => {

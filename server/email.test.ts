@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { buildEmailActionUrl } from './email.ts'
+import { buildEmailActionUrl, buildReminderMessage } from './email.ts'
 
 describe('account email links', () => {
   it('keeps verification and reset tokens in URL fragments, not requests', () => {
@@ -36,5 +36,12 @@ describe('account email links', () => {
     assert.equal(emailChange.pathname, '/verify-email-change')
     assert.equal(emailChange.hash, `#${token}`)
     assert.equal(emailChange.search, '')
+  })
+
+  it('includes the scheduled payment date and TWC URL in the reminder', () => {
+    assert.deepEqual(buildReminderMessage('2026-01-15'), {
+      subject: 'TWC payment submission reminder',
+      text: 'You are scheduled to request payment from TWC on 2026-01-15.\n\nGo to this URL: https://apps.twc.texas.gov/UBS/',
+    })
   })
 })
