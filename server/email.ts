@@ -1,10 +1,14 @@
 import nodemailer from 'nodemailer'
 import type { AuthMailer } from './auth.ts'
 
+export class MailConfigurationError extends Error {}
+
 function requiredEnvironmentValue(name: string): string {
   const value = process.env[name]
   if (!value) {
-    throw new Error(`${name} must be configured to send account email.`)
+    throw new MailConfigurationError(
+      `${name} must be configured to send email.`,
+    )
   }
   return value
 }
@@ -13,12 +17,16 @@ function readMailConfiguration() {
   const host = requiredEnvironmentValue('SMTP_HOST')
   const port = Number(requiredEnvironmentValue('SMTP_PORT'))
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error('SMTP_PORT must be an integer between 1 and 65535.')
+    throw new MailConfigurationError(
+      'SMTP_PORT must be an integer between 1 and 65535.',
+    )
   }
 
   const secureValue = requiredEnvironmentValue('SMTP_SECURE')
   if (secureValue !== 'true' && secureValue !== 'false') {
-    throw new Error('SMTP_SECURE must be either true or false.')
+    throw new MailConfigurationError(
+      'SMTP_SECURE must be either true or false.',
+    )
   }
 
   const baseUrl = new URL(requiredEnvironmentValue('APP_BASE_URL'))
@@ -30,7 +38,7 @@ function readMailConfiguration() {
     baseUrl.search ||
     baseUrl.hash
   ) {
-    throw new Error('APP_BASE_URL must be an HTTP(S) origin.')
+    throw new MailConfigurationError('APP_BASE_URL must be an HTTP(S) origin.')
   }
 
   return {
@@ -54,6 +62,16 @@ export function buildEmailActionUrl(
   const url = new URL(path, baseUrl)
   url.hash = token
   return url.toString()
+}
+
+export function buildReminderMessage(paymentDate: string): {
+  subject: string
+  text: string
+} {
+  return {
+    subject: 'TWC payment submission reminder',
+    text: `You are scheduled to request payment from TWC on ${paymentDate}.\n\nGo to this URL: https://apps.twc.texas.gov/UBS/`,
+  }
 }
 
 export class SmtpEmailAdapter implements AuthMailer {
@@ -85,6 +103,10 @@ export class SmtpEmailAdapter implements AuthMailer {
       from: config.from,
     }
     return this.config
+  }
+
+  prepareReminderDelivery(): void {
+    this.getTransporter()
   }
 
   async sendVerificationEmail(username: string, token: string): Promise<void> {
@@ -131,5 +153,17 @@ export class SmtpEmailAdapter implements AuthMailer {
       subject: 'Your TWC account email changed',
       text: `The email address for your TWC account was changed to ${newEmail}. If you did not make this change, contact support immediately.`,
     })
+  }
+
+  async sendReminderEmail(email: string, paymentDate: string): Promise<void> {
+    const { transporter, from } = this.getTransporter()
+    const result = await transporter.sendMail({
+      from,
+      to: email,
+      ...buildReminderMessage(paymentDate),
+    })
+    if (!Array.isArray(result.accepted) || !result.accepted.includes(email)) {
+      throw new Error('SMTP acceptance of the reminder could not be confirmed.')
+    }
   }
 }

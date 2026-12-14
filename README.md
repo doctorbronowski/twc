@@ -281,7 +281,124 @@ Do not delete unknown files or restore database backups as part of this
 procedure. A separate hosting environment was not used to test promotion,
 restart, or rollback.
 
+## Reminder job operations
+
+**Do not enable these jobs yet.** The scheduler, queue processor, SQL locking,
+SMTP handling, and wrapper require isolated MySQL and production MariaDB
+verification, a designated-recipient SMTP test, and separate rollout approval.
+No cron entries have been installed. The Phase 1 migration remains manual; no
+additional schema change is required by these jobs.
+
+A local designated-recipient SMTP smoke test was accepted and its receipt
+confirmed. The production SMTP configuration and database concurrency remain
+unverified; the user declined isolated database testing for now.
+
+For a manual local check, `scripts/reminder-local.sh` uses the existing
+`.env.local` database and SMTP settings. It only permits host `127.0.0.1`
+and database `twc`, and uses `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` for a
+local administrator distinct from `DB_USER`. Set `REMINDER_HOURLY_LIMIT` in
+`.env.local` to a safe value from 1 to 200, accounting for other domain email.
+Do not put credentials in the script or commands.
+
+Start with read-only checks:
+
+```sh
+/bin/bash scripts/reminder-local.sh schedule --dry-run
+/bin/bash scripts/reminder-local.sh process --dry-run
+```
+
+To run the actual jobs manually, omit `--dry-run` and run `schedule` before
+`process`. Scheduling creates due queue entries; processing changes queue and
+attempt records and can send real emails to **any eligible account in the local
+database**. Verify the intended recipients first. Both jobs honor the normal
+dates and cutoff; a manual run does not force a reminder to be due. These
+checks do not validate concurrent workers or production MariaDB.
+
+The tracked runtime entry point is `server/reminderCommand.ts`. The release
+builder includes tracked non-test TypeScript files in `server/`; ensure the
+new job files are committed before building a release. The wrapper
+`scripts/reminder-production.sh` and the migration and plan are Git-ignored:
+review and transfer them separately to private locations. Check the wrapper's
+project directory, private configuration path, and Node executable against the
+actual server; verify Node supports `--experimental-strip-types` and the
+installed production dependencies. Run wrappers with `/bin/bash`; they must
+not be placed in a publicly served directory.
+
+Use a private, owner-readable environment file at the wrapper's configured path.
+It must provide `REMINDER_DB_HOST`, `REMINDER_DB_PORT`, `REMINDER_DB_NAME`,
+`REMINDER_DB_USER`, `REMINDER_DB_PASSWORD`, `REMINDER_HOURLY_LIMIT`, `SMTP_HOST`,
+`SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, and
+`APP_BASE_URL`. Set `DB_USER` to the web runtime user so the job can check that
+the reminder user is different. Supply credentials through that private file,
+not command lines, scripts, or logs. `REMINDER_HOURLY_LIMIT` is required and
+must be 1–200; all workers must use the same safe value. Other account and
+domain email shares the provider's limit, so determine and use a lower value
+when necessary. This limit does not cap those other messages.
+
+After confirming the database and exact job-user host, an administrator must
+review and apply equivalent grants manually; replace both placeholders and
+verify least privileges and `SELECT ... FOR UPDATE` compatibility with the
+actual MySQL/MariaDB version:
+
+```sql
+GRANT SELECT, UPDATE ON `database_name`.`account` TO 'job_user'@'job_host';
+GRANT SELECT, UPDATE ON `database_name`.`reminder_schedules` TO 'job_user'@'job_host';
+GRANT SELECT, INSERT, UPDATE ON `database_name`.`reminder_occurrences` TO 'job_user'@'job_host';
+GRANT SELECT, INSERT ON `database_name`.`reminder_send_attempts` TO 'job_user'@'job_host';
+GRANT SELECT, UPDATE ON `database_name`.`reminder_quota_lock` TO 'job_user'@'job_host';
+```
+
+The account and schedule updates above allow row locking and are broader than
+the operations the job performs; restrict them further only after verifying
+column-level privileges on the target server. The web runtime also needs the
+Phase 1 reminder-table grants to clear schedules when accounts are deactivated.
+Deactivation clears the reminder date; after restoration a user must set it
+again. Neither job changes an account's reminder date.
+
+After the outstanding verification and approval, use the reviewed private
+wrapper with `schedule --dry-run` and `process --dry-run` first. Dry runs only
+read data and report aggregate counts; the scheduler reports prospective new
+occurrences and the processor reports current queue and quota counts. For live
+operation, use `schedule` daily at 12:01 a.m. Central and `process` every 15
+minutes. Only use cron expressions `1 0 * * *` and `*/15 * * * *` after
+confirming the scheduler's time zone follows Central daylight-saving changes.
+Do not assume `TZ` inside a command changes when cron schedules it. Otherwise
+use a separately verified DST-aware scheduler.
+
+Capture stdout and stderr in private, access-controlled, rotated logs and alert
+on nonzero exits, missed runs, growing pending/overdue or expired counts,
+quota saturation, confirmed failures, and uncertain outcomes. JSON output
+includes completion time and aggregate counts, without recipient addresses;
+monitor the most recent successful run of each job. Failure and uncertainty
+produce nonzero exits; recovered expired claims become uncertain and are never
+automatically retried. Investigate uncertain deliveries before any manual
+resolution: SMTP acceptance is not proof of inbox delivery. Stop both cron
+jobs and confirm workers have stopped before repairing a claim. Only a
+confirmed failure may be retried, and only while its catch-up window remains
+open. Once SMTP submission begins, a concurrent schedule change or
+deactivation cannot guarantee cancellation.
+
+Keep attempt records for at least 60 minutes and preserve unresolved
+occurrences. Agree on a longer retention period and a reviewed, manual cleanup
+procedure before removing older records. Stopping reminders requires disabling
+both cron jobs, not deleting queue or attempt data.
+
+An optional isolated integration suite uses `REMINDER_TEST_SOCKET` and requires
+an already-created, **empty** `twc_reminder_jobs_test` database. It creates
+test tables and fake accounts in that database and leaves them in place; do
+not point it at an existing or production database. The regular test run skips
+this suite when the socket is not configured.
+
 ## Pages
+
+The reminder scheduling backend requires the manual migration in
+`migrations/20261214_reminder_schema.sql` before this version is used.
+The user must select and back up the intended database, review the SQL and
+grants, and apply them manually; `pnpm db:setup` does not apply the reminder
+migration. Without it, account details and reminder settings are unavailable.
+Manage Account can save or clear a reminder date. Reminder job code exists but
+has not been verified or enabled; reminders are not being sent.
+The migrations directory is Git-ignored and must be transferred deliberately.
 
 - `/` — welcome dashboard with links to Enter and Search.
 - `/enter` — responsive work-search activity form with calendar date inputs,

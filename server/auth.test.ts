@@ -10,6 +10,7 @@ import {
   type AuthRepository,
   type CreateSessionResult,
 } from './auth.ts'
+import { isAllowedReminderDate } from './reminderDate.ts'
 
 interface StoredToken {
   accountId: number
@@ -32,6 +33,7 @@ function hashKey(value: Buffer): string {
 
 class MemoryAuthRepository implements AuthRepository {
   readonly accounts = new Map<number, AuthAccount>()
+  readonly reminderDates = new Map<number, string>()
   readonly emailTokens = new Map<string, StoredToken>()
   readonly resetTokens = new Map<string, StoredToken>()
   readonly emailChangeTokens = new Map<string, StoredEmailChangeToken>()
@@ -49,6 +51,34 @@ class MemoryAuthRepository implements AuthRepository {
 
   async findAccountById(id: number): Promise<AuthAccount | null> {
     return this.accounts.get(id) ?? null
+  }
+
+  async getReminderDate(accountId: number): Promise<string | null> {
+    return this.reminderDates.get(accountId) ?? null
+  }
+
+  async updateReminderDate(accountId: number, date: string | null) {
+    const account = this.accounts.get(accountId)
+    if (
+      account?.kind !== 'regular' ||
+      account.disabledAt !== null ||
+      !account.emailVerifiedAt
+    ) {
+      return 'not-found' as const
+    }
+    if (
+      date !== null &&
+      date !== this.reminderDates.get(accountId) &&
+      !isAllowedReminderDate(date, new Date())
+    ) {
+      return 'invalid-date' as const
+    }
+    if (date === null) {
+      this.reminderDates.delete(accountId)
+    } else {
+      this.reminderDates.set(accountId, date)
+    }
+    return 'updated' as const
   }
 
   async createAccount(
@@ -176,6 +206,7 @@ class MemoryAuthRepository implements AuthRepository {
 
     account.disabledAt = new Date().toISOString()
     account.pendingEmail = null
+    this.reminderDates.delete(accountId)
     for (const tokens of [
       this.emailTokens,
       this.resetTokens,
@@ -453,6 +484,37 @@ class MemoryMailer implements AuthMailer {
 }
 
 describe('authentication service', () => {
+  it('saves and clears reminder dates while retaining an unchanged old anchor', async () => {
+    const repository = new MemoryAuthRepository()
+    const service = new AuthenticationService(repository, new MemoryMailer())
+    await service.register('reminder@example.com', 'SecurePassword123')
+    const account = await repository.findAccountByUsername(
+      'reminder@example.com',
+    )
+    assert.ok(account)
+    account.emailVerifiedAt = new Date().toISOString()
+    await service.updateReminderDate(account.id, '2099-01-15')
+    assert.equal(
+      (await service.getAccountDetails(account.id))?.reminderDate,
+      '2099-01-15',
+    )
+    repository.reminderDates.set(account.id, '2020-01-01')
+    assert.equal(
+      await service.updateReminderDate(account.id, '2020-01-01'),
+      '2020-01-01',
+    )
+    await assert.rejects(
+      service.updateReminderDate(account.id, '2020-01-02'),
+      (error: unknown) =>
+        error instanceof AuthError && error.code === 'invalid-input',
+    )
+    await service.updateReminderDate(account.id, null)
+    assert.equal(
+      (await service.getAccountDetails(account.id))?.reminderDate,
+      null,
+    )
+  })
+
   it('rejects demo password login and account management without sending recovery emails', async () => {
     const repository = new MemoryAuthRepository()
     const mailer = new MemoryMailer()
@@ -477,6 +539,7 @@ describe('authentication service', () => {
     assert.equal(mailer.verificationEmails.length, 0)
     for (const operation of [
       () => service.getAccountDetails(account.id),
+      () => service.updateReminderDate(account.id, '2099-01-01'),
       () =>
         service.changePassword(
           account.id,
@@ -771,6 +834,7 @@ describe('authentication service', () => {
     const account = await repository.findAccountByUsername('person@example.com')
     assert.ok(account)
     account.emailVerifiedAt = new Date().toISOString()
+    repository.reminderDates.set(account.id, '2099-01-15')
 
     const currentSession = await service.login(
       'person@example.com',
@@ -791,12 +855,14 @@ describe('authentication service', () => {
         error instanceof AuthError && error.code === 'invalid-credentials',
     )
     assert.equal(account.disabledAt, null)
+    assert.equal(repository.reminderDates.get(account.id), '2099-01-15')
 
     await service.deactivateAccount(account.id, 'SecurePassword123')
 
     assert.ok(account.disabledAt)
     assert.equal(account.username, 'person@example.com')
     assert.equal(account.pendingEmail, null)
+    assert.equal(repository.reminderDates.has(account.id), false)
     assert.equal(repository.emailChangeTokens.size, 0)
     assert.equal(repository.sessions.size, 0)
     assert.equal(await service.authenticate(currentSession.sessionToken), null)

@@ -37,6 +37,7 @@ export const accountSchemaStatements = [
     kind ENUM('regular', 'demo') NOT NULL DEFAULT 'regular',
     email_verified_at DATETIME(3) NULL,
     disabled_at DATETIME(3) NULL,
+    reminder_date DATETIME NULL DEFAULT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),

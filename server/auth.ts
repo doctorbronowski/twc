@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Request, RequestHandler, Response } from 'express'
 import { isValidPassword, normalizeEmail } from './accountInput.ts'
 import { hashPassword, verifyPassword } from './password.ts'
+import { isReminderDate } from './reminderDate.ts'
 
 export const sessionCookieName = 'twc_session'
 export const sessionDurationSeconds = 15 * 60
@@ -29,7 +30,10 @@ export interface AccountDetails {
   email: string
   emailVerified: boolean
   pendingEmail: string | null
+  reminderDate: string | null
 }
+
+export type ReminderUpdateResult = 'updated' | 'invalid-date' | 'not-found'
 
 export type EmailChangeRequestResult =
   | 'stored'
@@ -58,6 +62,11 @@ export interface LoginResult {
 export interface AuthRepository {
   findAccountByUsername(username: string): Promise<AuthAccount | null>
   findAccountById(id: number): Promise<AuthAccount | null>
+  getReminderDate(accountId: number): Promise<string | null>
+  updateReminderDate(
+    accountId: number,
+    date: string | null,
+  ): Promise<ReminderUpdateResult>
   createAccount(username: string, passwordHash: string): Promise<number | null>
   storeEmailVerificationToken(
     accountId: number,
@@ -211,7 +220,35 @@ export class AuthenticationService {
       email: account.username,
       emailVerified: account.emailVerifiedAt !== null,
       pendingEmail: account.pendingEmail,
+      reminderDate: await this.repository.getReminderDate(accountId),
     }
+  }
+
+  async updateReminderDate(
+    accountId: number,
+    value: unknown,
+  ): Promise<string | null> {
+    if (value !== null && !isReminderDate(value)) {
+      throw new AuthError(
+        'invalid-input',
+        'Enter a valid payment-request date.',
+      )
+    }
+    const account = await this.findRegularAccount(accountId)
+    if (!account || account.disabledAt !== null || !account.emailVerifiedAt) {
+      throw new AuthError('invalid-input', 'The account is unavailable.')
+    }
+    const result = await this.repository.updateReminderDate(accountId, value)
+    if (result === 'invalid-date') {
+      throw new AuthError(
+        'invalid-input',
+        'Choose today, a future date, or a date no more than 13 days ago.',
+      )
+    }
+    if (result === 'not-found') {
+      throw new AuthError('invalid-input', 'The account is unavailable.')
+    }
+    return value
   }
 
   async register(emailValue: unknown, passwordValue: unknown): Promise<void> {
