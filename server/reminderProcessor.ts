@@ -39,6 +39,32 @@ export interface ReminderMailer {
   sendReminderEmail(email: string, paymentDate: string): Promise<void>
 }
 
+export interface ReminderRunResult {
+  attempts: number
+  sent: number
+  failed: number
+  uncertain: number
+  quotaReached: boolean
+  stats: ReminderQueueStats
+}
+
+export function reminderRunHasAlert(result: ReminderRunResult): boolean {
+  return Boolean(
+    result.failed ||
+      result.uncertain ||
+      result.stats.failed ||
+      result.stats.uncertain ||
+      result.quotaReached,
+  )
+}
+
+export function shouldReportReminderRun(
+  result: ReminderRunResult,
+  quiet: boolean,
+): boolean {
+  return !quiet || result.sent > 0 || reminderRunHasAlert(result)
+}
+
 export function isConfirmedMailFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) {
     return false
@@ -59,17 +85,16 @@ export async function processReminderQueue(
   queue: ReminderQueue,
   mailer: ReminderMailer,
   hourlyLimit: number,
-): Promise<{
-  attempts: number
-  quotaReached: boolean
-  stats: ReminderQueueStats
-}> {
+): Promise<ReminderRunResult> {
   if (!Number.isInteger(hourlyLimit) || hourlyLimit < 1 || hourlyLimit > 200) {
     throw new Error('The reminder hourly limit must be between 1 and 200.')
   }
   await queue.recoverAndExpire()
   const candidates = await queue.listCandidates()
   let attempts = 0
+  let sent = 0
+  let failed = 0
+  let uncertain = 0
   let quotaReached = false
   for (const candidate of candidates) {
     if (attempts >= 50) break
@@ -88,6 +113,16 @@ export async function processReminderQueue(
       status = isConfirmedMailFailure(error) ? 'failed' : 'uncertain'
     }
     await queue.complete(claim, status)
+    if (status === 'sent') sent += 1
+    else if (status === 'failed') failed += 1
+    else uncertain += 1
   }
-  return { attempts, quotaReached, stats: await queue.stats() }
+  return {
+    attempts,
+    sent,
+    failed,
+    uncertain,
+    quotaReached,
+    stats: await queue.stats(),
+  }
 }

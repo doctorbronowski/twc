@@ -283,14 +283,13 @@ restart, or rollback.
 
 ## Reminder job operations
 
-**Do not enable these jobs yet.** The scheduler, queue processor, SQL locking,
-SMTP handling, and wrapper require isolated MySQL and production MariaDB
-verification, a designated-recipient SMTP test, and separate rollout approval.
-No cron entries have been installed. The Phase 1 migration remains manual; no
+Production cron jobs were enabled by the operator after dry runs and a
+designated-recipient SMTP test. Database concurrency and production MariaDB
+compatibility remain unverified. The Phase 1 migration remains manual; no
 additional schema change is required by these jobs.
 
 A local designated-recipient SMTP smoke test was accepted and its receipt
-confirmed. The production SMTP configuration and database concurrency remain
+confirmed, as was a production SMTP smoke test. Database concurrency remains
 unverified; the user declined isolated database testing for now.
 
 For a manual local check, `scripts/reminder-local.sh` uses the existing
@@ -359,8 +358,14 @@ After the outstanding verification and approval, use the reviewed private
 wrapper with `schedule --dry-run` and `process --dry-run` first. Dry runs only
 read data and report aggregate counts; the scheduler reports prospective new
 occurrences and the processor reports current queue and quota counts. For live
-operation, use `schedule` daily at 12:01 a.m. Central and `process` every 15
-minutes. Only use cron expressions `1 0 * * *` and `*/15 * * * *` after
+operation, use `schedule --quiet` daily at 12:01 a.m. Central and
+`process --quiet` every 15 minutes. Quiet scheduler runs produce no routine
+output; quiet processor runs output a summary when at least one reminder is
+accepted by SMTP or an alert requires attention. Errors still produce output
+and a nonzero exit. Unresolved failures or uncertain deliveries continue to
+produce alerts on later runs. Manual commands without `--quiet` and all dry
+runs continue to output summaries. Only use cron expressions
+`1 0 * * *` and `*/15 * * * *` after
 confirming the scheduler's time zone follows Central daylight-saving changes.
 Do not assume `TZ` inside a command changes when cron schedules it. Otherwise
 use a separately verified DST-aware scheduler.
@@ -369,7 +374,8 @@ Capture stdout and stderr in private, access-controlled, rotated logs and alert
 on nonzero exits, missed runs, growing pending/overdue or expired counts,
 quota saturation, confirmed failures, and uncertain outcomes. JSON output
 includes completion time and aggregate counts, without recipient addresses;
-monitor the most recent successful run of each job. Failure and uncertainty
+monitor the most recent successful run of each job; quiet mode requires an
+external heartbeat to detect missed or silently successful runs. Failure and uncertainty
 produce nonzero exits; recovered expired claims become uncertain and are never
 automatically retried. Investigate uncertain deliveries before any manual
 resolution: SMTP acceptance is not proof of inbox delivery. Stop both cron
@@ -396,8 +402,8 @@ The reminder scheduling backend requires the manual migration in
 The user must select and back up the intended database, review the SQL and
 grants, and apply them manually; `pnpm db:setup` does not apply the reminder
 migration. Without it, account details and reminder settings are unavailable.
-Manage Account can save or clear a reminder date. Reminder job code exists but
-has not been verified or enabled; reminders are not being sent.
+Manage Account can save or clear a reminder date. Production reminder jobs are
+enabled, but concurrency and MariaDB compatibility remain unverified.
 The migrations directory is Git-ignored and must be transferred deliberately.
 
 - `/` — welcome dashboard with links to Enter and Search.

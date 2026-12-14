@@ -5,7 +5,11 @@ import {
   ReminderJobError,
   scheduleReminders,
 } from './reminderJobs.ts'
-import { processReminderQueue } from './reminderProcessor.ts'
+import {
+  processReminderQueue,
+  reminderRunHasAlert,
+  shouldReportReminderRun,
+} from './reminderProcessor.ts'
 
 class ConfigurationError extends Error {}
 
@@ -30,17 +34,18 @@ function positiveInteger(name: string, maximum: number): number {
 }
 
 async function main(): Promise<void> {
-  const [mode, option, ...extra] = process.argv.slice(2)
+  const [mode, ...options] = process.argv.slice(2)
   if (
     (mode !== 'schedule' && mode !== 'process') ||
-    (option !== undefined && option !== '--dry-run') ||
-    extra.length > 0
+    options.some((option) => option !== '--dry-run' && option !== '--quiet') ||
+    new Set(options).size !== options.length
   ) {
     throw new ConfigurationError(
-      'Usage: reminderCommand.ts schedule|process [--dry-run]',
+      'Usage: reminderCommand.ts schedule|process [--dry-run] [--quiet]',
     )
   }
-  const dryRun = option === '--dry-run'
+  const dryRun = options.includes('--dry-run')
+  const quiet = options.includes('--quiet')
   const hourlyLimit = positiveInteger('REMINDER_HOURLY_LIMIT', 200)
   const user = requiredValue('REMINDER_DB_USER')
   if (process.env.DB_USER && process.env.DB_USER === user) {
@@ -63,14 +68,16 @@ async function main(): Promise<void> {
   try {
     if (mode === 'schedule') {
       const result = await scheduleReminders(connection, dryRun)
-      console.log(
-        JSON.stringify({
-          job: mode,
-          dryRun,
-          completedAtUtc: new Date().toISOString(),
-          ...result,
-        }),
-      )
+      if (!quiet || dryRun) {
+        console.log(
+          JSON.stringify({
+            job: mode,
+            dryRun,
+            completedAtUtc: new Date().toISOString(),
+            ...result,
+          }),
+        )
+      }
       return
     }
     const queue = new MysqlReminderQueue(connection)
@@ -89,18 +96,18 @@ async function main(): Promise<void> {
       return
     }
     const result = await processReminderQueue(queue, mailer, hourlyLimit)
-    console.log(
-      JSON.stringify({
-        job: mode,
-        dryRun,
-        completedAtUtc: new Date().toISOString(),
-        hourlyLimit,
-        ...result,
-      }),
-    )
-    if (result.stats.failed || result.stats.uncertain || result.quotaReached) {
-      process.exitCode = 1
+    if (shouldReportReminderRun(result, quiet)) {
+      console.log(
+        JSON.stringify({
+          job: mode,
+          dryRun,
+          completedAtUtc: new Date().toISOString(),
+          hourlyLimit,
+          ...result,
+        }),
+      )
     }
+    if (reminderRunHasAlert(result)) process.exitCode = 1
   } finally {
     await connection.end()
   }

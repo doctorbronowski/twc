@@ -7,6 +7,8 @@ import {
   type ReminderCandidate,
   type ReminderQueue,
   type ReminderQueueStats,
+  reminderRunHasAlert,
+  shouldReportReminderRun,
 } from './reminderProcessor.ts'
 
 class FakeQueue implements ReminderQueue {
@@ -80,6 +82,8 @@ test('limits each run to 50 attempts and stops at the shared quota', async () =>
   }
   const result = await processReminderQueue(queue, mailer, 200)
   assert.equal(result.attempts, 50)
+  assert.equal(result.sent, 50)
+  assert.equal(shouldReportReminderRun(result, true), true)
   assert.equal(sent, 50)
   assert.equal(queue.recovered, true)
 
@@ -89,6 +93,7 @@ test('limits each run to 50 attempts and stops at the shared quota', async () =>
   const capped = await processReminderQueue(limited, mailer, 200)
   assert.equal(capped.attempts, 3)
   assert.equal(capped.quotaReached, true)
+  assert.equal(reminderRunHasAlert(capped), true)
   await assert.rejects(processReminderQueue(limited, mailer, 201), /limit/)
 })
 
@@ -110,7 +115,7 @@ test('distinguishes confirmed SMTP rejection from uncertain outcomes', async () 
   const queue = new FakeQueue()
   queue.candidates = candidates(2)
   let sends = 0
-  await processReminderQueue(
+  const firstRun = await processReminderQueue(
     queue,
     {
       async sendReminderEmail() {
@@ -121,6 +126,10 @@ test('distinguishes confirmed SMTP rejection from uncertain outcomes', async () 
     },
     200,
   )
+  assert.equal(firstRun.sent, 0)
+  assert.equal(firstRun.failed, 1)
+  assert.equal(firstRun.uncertain, 1)
+  assert.equal(shouldReportReminderRun(firstRun, true), true)
   assert.deepEqual(queue.completed, [
     { id: '1', status: 'failed' },
     { id: '2', status: 'uncertain' },
@@ -135,4 +144,31 @@ test('distinguishes confirmed SMTP rejection from uncertain outcomes', async () 
   assert.equal(secondRun.attempts, 1)
   assert.deepEqual(queue.completed[2], { id: '1', status: 'sent' })
   assert.equal(queue.statuses.get('2'), 'uncertain')
+})
+
+test('quiet runs suppress idle output but retain alerts and normal output', async () => {
+  const queue = new FakeQueue()
+  const result = await processReminderQueue(
+    queue,
+    {
+      async sendReminderEmail() {
+        throw new Error('No email should be sent.')
+      },
+    },
+    200,
+  )
+  assert.equal(result.sent, 0)
+  assert.equal(shouldReportReminderRun(result, true), false)
+  assert.equal(shouldReportReminderRun(result, false), true)
+  assert.equal(
+    shouldReportReminderRun({ ...result, quotaReached: true }, true),
+    true,
+  )
+  assert.equal(
+    shouldReportReminderRun(
+      { ...result, stats: { ...result.stats, uncertain: 1 } },
+      true,
+    ),
+    true,
+  )
 })
