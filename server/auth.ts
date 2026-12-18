@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword } from './password.ts'
 import { isReminderDate } from './reminderDate.ts'
 
 export const sessionCookieName = 'twc_session'
-export const sessionDurationSeconds = 15 * 60
+export const sessionDurationSeconds = 60 * 60
 export const demoSessionDurationSeconds = 5 * 60
 
 export type AccountKind = 'regular' | 'demo'
@@ -318,7 +318,7 @@ export class AuthenticationService {
     if (result === 'active-session') {
       throw new AuthError(
         'active-session',
-        'This account is already signed in elsewhere. Sign out there or wait for the session to expire after 15 minutes of inactivity.',
+        'This account is already signed in elsewhere. Sign out there or wait for the session to expire after 60 minutes of inactivity.',
       )
     }
     if (result === 'account-changed') {

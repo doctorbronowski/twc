@@ -861,7 +861,7 @@ export class MySqlAuthRepository implements AuthRepository {
       }
       await connection.execute(
         `INSERT INTO sessions (account_id, token_hash, expires_at)
-          VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 15 MINUTE))`,
+          VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 60 MINUTE))`,
         [account.id, tokenHash],
       )
       await connection.commit()
@@ -924,7 +924,7 @@ export class MySqlAuthRepository implements AuthRepository {
           : await connection.execute<ResultSetHeader>(
               `UPDATE sessions
               SET last_activity_at = CURRENT_TIMESTAMP(3),
-                  expires_at = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 15 MINUTE)
+                  expires_at = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 60 MINUTE)
               WHERE id = ? AND expires_at > CURRENT_TIMESTAMP(3)`,
               [session.id],
             )

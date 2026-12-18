@@ -235,17 +235,6 @@ a {
   text-align: center;
 }
 
-.session-expired-overlay {
-  position: fixed;
-  z-index: 1000;
-  inset: 0;
-  padding: 1.5rem;
-  display: grid;
-  place-items: center;
-  overflow-y: auto;
-  background: rgb(244 246 249 / 97%);
-}
-
 .auth-links {
   margin-top: 1.25rem;
   display: flex;
@@ -286,6 +275,56 @@ a {
 .auth-dialog::backdrop {
   background: rgb(16 28 48 / 58%);
   backdrop-filter: blur(2px);
+}
+
+.session-timeout-dialog {
+  width: min(100% - 2rem, 34rem);
+  max-width: 34rem;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #d5dce7;
+  border-radius: 0.9rem;
+  color: #172033;
+  background: #fff;
+  box-shadow: 0 1.5rem 4rem rgb(15 27 48 / 25%);
+}
+
+.session-timeout-dialog::backdrop {
+  background: rgb(16 28 48 / 58%);
+  backdrop-filter: blur(2px);
+}
+
+.session-timeout-content {
+  padding: 1.5rem;
+}
+
+.session-timeout-content h2 {
+  margin: 0;
+  color: #172033;
+  font-size: 1.3rem;
+}
+
+.session-timeout-content > p {
+  margin: 1rem 0;
+  line-height: 1.5;
+}
+
+.session-timeout-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+}
+
+.session-timeout-error {
+  color: #842d2a;
+  font-size: 0.9rem;
+}
+
+.session-timeout-actions {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
 }
 
 .auth-dialog-content {
@@ -859,6 +898,11 @@ a {
   border-color: #e6b4b1;
   color: #842d2a;
   background: #fff2f1;
+}
+
+.auth-demo-expired-notice {
+  width: min(100%, 28rem);
+  margin: 0 auto 1rem;
 }
 
 .search-state {

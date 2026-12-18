@@ -110,7 +110,7 @@ describe('Authentication API', () => {
       sessions.set(tokenHash.toString('hex'), {
         sessionId: sessions.size + 1,
         accountId: account.id,
-        expiresAt: Date.now() + 15 * 60 * 1000,
+        expiresAt: Date.now() + 60 * 60 * 1000,
       })
       return 'created'
     },
@@ -123,7 +123,7 @@ describe('Authentication API', () => {
       ) {
         return null
       }
-      session.expiresAt = Date.now() + 15 * 60 * 1000
+      session.expiresAt = Date.now() + 60 * 60 * 1000
       return {
         sessionId: session.sessionId,
         id: account.id,
@@ -308,7 +308,7 @@ describe('Authentication API', () => {
     assert.ok(setCookie)
     assert.match(setCookie, /HttpOnly/)
     assert.match(setCookie, /SameSite=Lax/)
-    assert.match(setCookie, /Max-Age=900/)
+    assert.match(setCookie, /Max-Age=3600/)
     assert.doesNotMatch(setCookie, /Secure/)
 
     const cookie = setCookie.split(';')[0]
@@ -319,7 +319,7 @@ describe('Authentication API', () => {
       authenticated: true,
       user: { id: account.id, username: account.username, kind: 'regular' },
     })
-    assert.match(session.headers.get('set-cookie') ?? '', /Max-Age=900/)
+    assert.match(session.headers.get('set-cookie') ?? '', /Max-Age=3600/)
 
     const logout = await fetch(`${baseUrl}/api/auth/logout`, {
       method: 'POST',
@@ -391,7 +391,7 @@ describe('Authentication API', () => {
     assert.equal(second.status, 409)
     assert.deepEqual(await second.json(), {
       error:
-        'This account is already signed in elsewhere. Sign out there or wait for the session to expire after 15 minutes of inactivity.',
+        'This account is already signed in elsewhere. Sign out there or wait for the session to expire after 60 minutes of inactivity.',
     })
     assert.equal(second.headers.get('set-cookie'), null)
     const session = await fetch(`${baseUrl}/api/auth/session`, {

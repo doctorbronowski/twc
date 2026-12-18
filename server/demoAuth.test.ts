@@ -57,7 +57,7 @@ describe('demo authentication with MySQL', {
     return { id: account.insertId, token }
   }
 
-  it('extends both active demo deadlines together and keeps regular sessions at 15 minutes', async () => {
+  it('extends both active demo deadlines together and keeps regular sessions at one hour', async () => {
     const demo = await seed('demo')
     const regular = await seed('regular', false)
     assert.equal(
@@ -87,7 +87,7 @@ describe('demo authentication with MySQL', {
       [regular.id],
     )
     assert.ok(
-      regularRows[0].remaining >= 898 && regularRows[0].remaining <= 900,
+      regularRows[0].remaining >= 3598 && regularRows[0].remaining <= 3600,
     )
   })
 

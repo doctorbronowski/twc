@@ -356,7 +356,7 @@ class MemoryAuthRepository implements AuthRepository {
     this.sessions.set(hashKey(tokenHash), {
       sessionId: this.nextSessionId++,
       accountId,
-      expiresAt: Date.now() + 15 * 60 * 1000,
+      expiresAt: Date.now() + 60 * 60 * 1000,
     })
   }
 
@@ -430,7 +430,7 @@ class MemoryAuthRepository implements AuthRepository {
     if (this.getActiveSession(account.id)?.[0] !== hash) {
       return null
     }
-    session.expiresAt = Date.now() + 15 * 60 * 1000
+    session.expiresAt = Date.now() + 60 * 60 * 1000
     return {
       sessionId: session.sessionId,
       id: account.id,

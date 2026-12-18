@@ -31,7 +31,6 @@ function AuthPageHeader() {
 
 interface LoginPageProps {
   onLogin: (user: AuthUser) => void
-  overlay?: boolean
 }
 
 type AuthDialogKind = 'register' | 'recovery'
@@ -442,11 +441,11 @@ function PasswordRecoveryDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
+export function LoginPage({ onLogin }: LoginPageProps) {
   const emailInputRef = useRef<HTMLInputElement>(null)
-  const accountWasDeactivated =
-    !overlay &&
-    new URLSearchParams(window.location.search).get('deactivated') === '1'
+  const searchParams = new URLSearchParams(window.location.search)
+  const accountWasDeactivated = searchParams.get('deactivated') === '1'
+  const sessionExpired = searchParams.get('session') === 'expired'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -456,17 +455,18 @@ export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
   const [startingDemo, setStartingDemo] = useState(false)
   const [demoError, setDemoError] = useState<string | null>(null)
   const demoKey = useRef<string | null>(null)
-  const demoEnded =
-    !overlay && new URLSearchParams(window.location.search).get('demo')
+  const demoEnded = sessionExpired ? null : searchParams.get('demo')
+  const demoExpired = demoEnded === 'expired'
+  const [showDemoExpired, setShowDemoExpired] = useState(demoExpired)
 
   useEffect(() => {
-    if (overlay) {
+    if (sessionExpired) {
       emailInputRef.current?.focus()
     }
-  }, [overlay])
+  }, [sessionExpired])
 
   useEffect(() => {
-    if (overlay) return
+    if (sessionExpired) return
     const controller = new AbortController()
     void fetch('/api/auth/capabilities', { signal: controller.signal })
       .then(async (response) => {
@@ -483,7 +483,7 @@ export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
         }
       })
     return () => controller.abort()
-  }, [overlay])
+  }, [sessionExpired])
 
   async function handleDemoStart() {
     if (startingDemo || isSubmitting) return
@@ -567,10 +567,21 @@ export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
   const content = (
     <>
       <AuthPageHeader />
+      {showDemoExpired && (
+        <div className="notice-banner notice-error auth-demo-expired-notice">
+          <p role="alert">
+            Your demo session has expired. Its temporary data is no longer
+            available and will be cleaned up.
+          </p>
+          <button type="button" onClick={() => setShowDemoExpired(false)}>
+            Close
+          </button>
+        </div>
+      )}
       <section className="auth-card" aria-labelledby="login-title">
-        <h1 id="login-title">{overlay ? 'Sign in again' : 'Sign in'}</h1>
+        <h1 id="login-title">{sessionExpired ? 'Sign in again' : 'Sign in'}</h1>
         <p className="auth-description">
-          {overlay
+          {sessionExpired
             ? 'Your session expired. Sign in to continue where you left off.'
             : 'Sign in to manage your work-search activities.'}
         </p>
@@ -637,15 +648,13 @@ export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
             Forgot password?
           </button>
         </div>
-        {demoEnded && (
+        {demoEnded === 'ended' && (
           <p className="auth-success" role="status">
-            {demoEnded === 'ended'
-              ? 'Your demo has ended.'
-              : 'Your demo session has expired.'}{' '}
-            Its temporary data is no longer available and will be cleaned up.
+            Your demo has ended. Its temporary data is no longer available and
+            will be cleaned up.
           </p>
         )}
-        {demoAvailable && !overlay && (
+        {demoAvailable && !sessionExpired && (
           <section className="demo-start" aria-labelledby="demo-start-title">
             <h2 id="demo-start-title">Try a demo</h2>
             <p>
@@ -676,19 +685,6 @@ export function LoginPage({ onLogin, overlay = false }: LoginPageProps) {
       )}
     </>
   )
-
-  if (overlay) {
-    return (
-      <div
-        className="session-expired-overlay"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="login-title"
-      >
-        {content}
-      </div>
-    )
-  }
 
   return <main className="auth-shell">{content}</main>
 }

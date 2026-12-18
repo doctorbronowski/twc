@@ -21,6 +21,7 @@ import {
   PasswordResetPage,
 } from './components/AuthPages.tsx'
 import PasswordInput from './components/PasswordInput.tsx'
+import SessionTimeoutDialog from './components/SessionTimeoutDialog.tsx'
 import {
   demoTimeoutMs,
   hasDemoEnded,
@@ -359,7 +360,7 @@ async function getAccountDetails(): Promise<AccountDetails> {
 }
 
 function postAccountRequest(path: string, value: Record<string, unknown>) {
-  return fetch(path, {
+  return fetchAccountApi(path, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
@@ -392,6 +393,31 @@ function dispatchSessionExpiredIfNeeded(
   ) {
     window.dispatchEvent(new Event('twc:session-expired'))
   }
+}
+
+function dispatchSessionActivity(startedAt: number): void {
+  window.dispatchEvent(
+    new CustomEvent('twc:session-activity', { detail: { startedAt } }),
+  )
+}
+
+async function fetchAccountApi(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const startedAt = Date.now()
+  const response = await fetch(input, {
+    ...init,
+    credentials: init?.credentials ?? 'same-origin',
+  })
+  if (response.status === 401) {
+    const body = await readResponseBody(response.clone())
+    if (isRecord(body) && body.error === 'Authentication is required.') {
+      return response
+    }
+  }
+  dispatchSessionActivity(startedAt)
+  return response
 }
 
 function ManageAccountPage(props: ProtectedPageProps) {
@@ -635,7 +661,7 @@ function ManageAccountPage(props: ProtectedPageProps) {
 
     setIsChangingPassword(true)
     try {
-      const response = await fetch('/api/auth/password', {
+      const response = await fetchAccountApi('/api/auth/password', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -683,7 +709,7 @@ function ManageAccountPage(props: ProtectedPageProps) {
 
     setIsDeactivating(true)
     try {
-      const response = await fetch('/api/auth/account/deactivate', {
+      const response = await fetchAccountApi('/api/auth/account/deactivate', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -1121,6 +1147,9 @@ type SessionState =
   | { status: 'ending-demo'; id: number; tag: string }
   | { status: 'end-demo-error'; id: number; tag: string }
 
+const regularSessionDurationMs = 60 * 60 * 1000
+const sessionWarningLeadMs = 60 * 1000
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -1159,11 +1188,12 @@ function readReturnDestination(path: string): string {
   return `${path}${window.location.search}`
 }
 
-async function readSession(): Promise<SessionState> {
+async function readSession(signal?: AbortSignal): Promise<SessionState> {
   try {
     const startedAt = Date.now()
     const response = await fetch('/api/auth/session', {
       credentials: 'same-origin',
+      signal,
     })
     if (!response.ok) {
       return { status: 'error' }
@@ -1232,9 +1262,15 @@ function App() {
   const path = window.location.pathname.replace(/\/+$/, '') || '/'
   const returnDestination = readReturnDestination(path)
   const [session, setSession] = useState<SessionState>({ status: 'loading' })
-  const [sessionExpired, setSessionExpired] = useState(false)
   const [isSigningOut, setIsSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState<string | null>(null)
+  const [sessionWarningOpen, setSessionWarningOpen] = useState(false)
+  const [sessionWarningRemainingMs, setSessionWarningRemainingMs] =
+    useState(sessionWarningLeadMs)
+  const [isContinuingSession, setIsContinuingSession] = useState(false)
+  const [sessionWarningError, setSessionWarningError] = useState<string | null>(
+    null,
+  )
 
   const endDemo = useCallback(async function endDemo(
     id: number,
@@ -1262,6 +1298,16 @@ function App() {
     }
     window.location.replace(`/login?demo=${reason}`)
   }, [])
+
+  const redirectToLogin = useCallback(
+    (expired: boolean) => {
+      const loginUrl = new URL('/login', window.location.origin)
+      if (expired) loginUrl.searchParams.set('session', 'expired')
+      loginUrl.searchParams.set('returnTo', returnDestination)
+      window.location.replace(loginUrl)
+    },
+    [returnDestination],
+  )
 
   useEffect(() => {
     let active = true
@@ -1309,6 +1355,33 @@ function App() {
   }, [endDemo])
 
   useEffect(() => {
+    function handleSessionActivity(event: Event) {
+      if (!(event instanceof CustomEvent) || !isRecord(event.detail)) return
+      const { startedAt } = event.detail
+      if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt)) {
+        return
+      }
+
+      setSession((current) => {
+        if (
+          current.status !== 'authenticated' ||
+          current.user.kind !== 'regular' ||
+          startedAt <= current.startedAt
+        ) {
+          return current
+        }
+        return { ...current, startedAt }
+      })
+      setSessionWarningError(null)
+    }
+
+    window.addEventListener('twc:session-activity', handleSessionActivity)
+    return () => {
+      window.removeEventListener('twc:session-activity', handleSessionActivity)
+    }
+  }, [])
+
+  useEffect(() => {
     function handleSessionExpired() {
       if (session.status === 'authenticated' && session.user.kind === 'demo') {
         void endDemo(
@@ -1318,7 +1391,7 @@ function App() {
           'expired',
         )
       } else {
-        setSessionExpired(true)
+        redirectToLogin(true)
       }
     }
 
@@ -1326,7 +1399,59 @@ function App() {
     return () => {
       window.removeEventListener('twc:session-expired', handleSessionExpired)
     }
-  }, [session, endDemo])
+  }, [session, endDemo, redirectToLogin])
+
+  useEffect(() => {
+    if (session.status !== 'authenticated' || session.user.kind !== 'regular') {
+      setSessionWarningOpen(false)
+      return
+    }
+
+    const expiresAt = session.startedAt + regularSessionDurationMs
+    let timer: ReturnType<typeof setTimeout>
+    let stopped = false
+
+    function checkSessionDeadline() {
+      if (stopped) return
+
+      const remainingMs = expiresAt - Date.now()
+      if (remainingMs <= 0) {
+        if (isContinuingSession) {
+          timer = setTimeout(checkSessionDeadline, 250)
+        } else {
+          redirectToLogin(true)
+        }
+        return
+      }
+
+      if (remainingMs <= sessionWarningLeadMs) {
+        setSessionWarningRemainingMs(remainingMs)
+        setSessionWarningOpen(true)
+        timer = setTimeout(checkSessionDeadline, Math.min(1000, remainingMs))
+        return
+      }
+
+      setSessionWarningOpen(false)
+      timer = setTimeout(
+        checkSessionDeadline,
+        remainingMs - sessionWarningLeadMs,
+      )
+    }
+
+    function checkWhenVisible() {
+      if (document.visibilityState === 'visible') checkSessionDeadline()
+    }
+
+    checkSessionDeadline()
+    window.addEventListener('focus', checkSessionDeadline)
+    document.addEventListener('visibilitychange', checkWhenVisible)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      window.removeEventListener('focus', checkSessionDeadline)
+      document.removeEventListener('visibilitychange', checkWhenVisible)
+    }
+  }, [session, isContinuingSession, redirectToLogin])
 
   useEffect(() => {
     if (session.status !== 'authenticated' || session.user.kind !== 'demo')
@@ -1422,6 +1547,45 @@ function App() {
       window.location.replace('/')
     }
   }, [session.status, path])
+
+  useEffect(() => {
+    if (
+      session.status !== 'unauthenticated' ||
+      [
+        '/login',
+        '/verify-email',
+        '/verify-email-change',
+        '/reset-password',
+      ].includes(path)
+    ) {
+      return
+    }
+    redirectToLogin(false)
+  }, [session.status, path, redirectToLogin])
+
+  async function handleContinueSession() {
+    if (isContinuingSession) return
+    setIsContinuingSession(true)
+    setSessionWarningError(null)
+
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 10_000)
+    try {
+      const result = await readSession(controller.signal)
+      if (result.status === 'authenticated' && result.user.kind === 'regular') {
+        setSession(result)
+      } else if (result.status === 'unauthenticated') {
+        redirectToLogin(true)
+      } else {
+        setSessionWarningError(
+          'We couldn’t verify your session. Check your connection and try again.',
+        )
+      }
+    } finally {
+      clearTimeout(timeout)
+      setIsContinuingSession(false)
+    }
+  }
 
   async function handleSignOut() {
     if (isSigningOut) {
@@ -1596,23 +1760,20 @@ function App() {
 
   return (
     <>
-      <div inert={sessionExpired} aria-hidden={sessionExpired}>
-        <CurrentPage {...protectedPageProps} />
-      </div>
-      {sessionExpired && (
-        <LoginPage
-          overlay
-          onLogin={(user) => {
-            publishDemoSignal({
-              type: 'active',
-              id: user.id,
-              tag: user.kind === 'demo' ? user.demoSession : null,
-            })
-            setSession({ status: 'authenticated', user, startedAt: Date.now() })
-            setSessionExpired(false)
-          }}
-        />
-      )}
+      <CurrentPage {...protectedPageProps} />
+      {sessionWarningOpen &&
+        session.status === 'authenticated' &&
+        session.user.kind === 'regular' && (
+          <SessionTimeoutDialog
+            remainingMs={sessionWarningRemainingMs}
+            isContinuing={isContinuingSession}
+            isSigningOut={isSigningOut}
+            error={sessionWarningError}
+            signOutError={signOutError}
+            onContinue={() => void handleContinueSession()}
+            onSignOut={() => void handleSignOut()}
+          />
+        )}
     </>
   )
 }

@@ -39,30 +39,35 @@ export async function fetchActivityApi(
     response.headers.get('X-TWC-Demo-Session-Changed') === 'true'
   ) {
     window.dispatchEvent(new Event('twc:session-expired'))
-  } else if (
-    expectedDemo !== null &&
-    response.headers.get('X-TWC-Demo-Session') === expectedDemo.tag
-  ) {
-    const rawRemaining = response.headers.get('X-TWC-Demo-Remaining-Ms')
-    const remainingMs = rawRemaining === null ? NaN : Number(rawRemaining)
+  } else {
+    window.dispatchEvent(
+      new CustomEvent('twc:session-activity', { detail: { startedAt } }),
+    )
     if (
-      Number.isInteger(remainingMs) &&
-      remainingMs >= 0 &&
-      remainingMs <= 300_000
+      expectedDemo !== null &&
+      response.headers.get('X-TWC-Demo-Session') === expectedDemo.tag
     ) {
-      window.dispatchEvent(
-        new CustomEvent('twc:demo-activity', {
-          detail: {
-            type: 'activity',
-            id: expectedDemo.id,
-            tag: expectedDemo.tag,
-            startedAt,
-            remainingMs,
-          },
-        }),
-      )
-    } else {
-      console.error('The demo session deadline was missing or invalid.')
+      const rawRemaining = response.headers.get('X-TWC-Demo-Remaining-Ms')
+      const remainingMs = rawRemaining === null ? NaN : Number(rawRemaining)
+      if (
+        Number.isInteger(remainingMs) &&
+        remainingMs >= 0 &&
+        remainingMs <= 300_000
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('twc:demo-activity', {
+            detail: {
+              type: 'activity',
+              id: expectedDemo.id,
+              tag: expectedDemo.tag,
+              startedAt,
+              remainingMs,
+            },
+          }),
+        )
+      } else {
+        console.error('The demo session deadline was missing or invalid.')
+      }
     }
   }
   return response
